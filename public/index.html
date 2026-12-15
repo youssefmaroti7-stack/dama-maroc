@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ضاما المغرب</title>
+<link href="https://fonts.googleapis.com/css2?family=Reem+Kufi:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--u:min(11vw,8.5vh,70px)}
+*{box-sizing:border-box;margin:0}
+body{min-height:100vh;background:radial-gradient(circle at 50% 30%,#14646b,#082b33);color:#f6ead2;font:500 17px 'Reem Kufi',sans-serif;text-align:center;padding:16px;overflow-x:hidden}
+h1{color:#e8b64c;font-size:32px}
+button{font:inherit;background:#e8b64c;color:#082b33;border:0;border-radius:30px;padding:10px 20px;margin:6px;cursor:pointer}
+#status{min-height:28px;margin:8px}
+#scene{perspective:900px;padding:4vh 0;direction:ltr}
+#board{width:calc(var(--u)*8);height:calc(var(--u)*8);margin:auto;position:relative;transform:rotateX(38deg);transform-style:preserve-3d;box-shadow:0 0 0 10px #7a3f1d,0 0 0 14px #e8b64c,0 34px 0 10px #3f1f0e,0 60px 50px #0009}
+.sq,.pc{position:absolute;width:var(--u);height:var(--u)}
+.sq{background:#efdcb2}.sq.d{background:#8a4a26}
+.sq.hint{box-shadow:inset 0 0 0 4px #5ee6a8}
+.pc{pointer-events:none;transform-style:preserve-3d;transition:left .35s,top .35s}
+.pc i{position:absolute;inset:10%;border-radius:50%;background:var(--side);transform:translateZ(calc(var(--z)*3px))}
+.pc i:last-of-type{background:radial-gradient(circle,var(--top) 35%,var(--side) 40%,var(--top) 48%,var(--top) 62%,var(--side) 100%)}
+.w{--top:#fffaf0;--side:#c9ad7c}.b{--top:#c2342f;--side:#6d1111}
+.king i:last-of-type::after{content:"♛";position:absolute;inset:0;display:grid;place-items:center;color:#e8b64c;font-size:calc(var(--u)*.5);text-shadow:0 1px 2px #000}
+.sel i{filter:brightness(1.25) drop-shadow(0 0 6px #5ee6a8)}
+.win{animation:jump .8s .3s}
+.out{animation:out .8s .25s forwards}
+@keyframes jump{30%{transform:translateZ(60px) rotateZ(180deg)}60%{transform:translateZ(0) rotateZ(360deg) scale(1.2)}}
+@keyframes out{to{transform:translateZ(220px) rotateX(720deg) scale(.2);opacity:0}}
+.spark{position:fixed;font-size:24px;pointer-events:none;animation:fly 1s ease-out forwards}
+@keyframes fly{to{transform:translate(var(--x),var(--y)) rotate(360deg);opacity:0}}
+@media(prefers-reduced-motion:reduce){.win,.out,.spark{animation-duration:.01s}}
+</style>
+</head>
+<body>
+<h1>ضاما المغرب</h1>
+<div id="menu"><p>العب مباشرة ضد لاعب آخر</p>
+<button id="random">ابحث عن خصم</button><button id="friend">العب مع صديق</button></div>
+<div id="game" hidden>
+  <div id="status">جارٍ الاتصال…</div>
+  <div id="scene"><div id="board"></div></div>
+  <button id="share">انسخ رابط الدعوة</button><button id="again" hidden>جولة جديدة</button><button id="home">خروج</button>
+</div>
+<script type="module">
+import { moves } from "./rules.js";
+const $ = id => document.getElementById(id);
+let ws, state, you = 0, online = 0, sel = null, seen = -1;
+const pieces = new Map(); // مربع -> عنصر
+let token = sessionStorage.token || (sessionStorage.token = Math.random().toString(36).slice(2));
+
+const squares = [...Array(64)].map((_, i) => {
+  const d = document.createElement("div");
+  d.className = "sq" + (((i >> 3) + i % 8) % 2 ? " d" : "");
+  d.onclick = () => tap(i);
+  $("board").append(d);
+  return d;
+});
+const view = i => you === -1 ? 63 - i : i; // الأسود يرى الرقعة من جهته
+function place(el, i) {
+  const v = view(i);
+  el.style.left = `calc(var(--u)*${v % 8})`;
+  el.style.top = `calc(var(--u)*${v >> 3})`;
+}
+squares.forEach(place);
+
+function burst(el, icons, n) {
+  const r = el.getBoundingClientRect();
+  for (let k = 0; k < n; k++) {
+    const s = document.createElement("span");
+    s.className = "spark"; s.textContent = icons[k % icons.length];
+    s.style.cssText = `left:${r.x + r.width / 2}px;top:${r.y + r.height / 2}px;--x:${Math.random() * 260 - 130}px;--y:${Math.random() * -220 + 60}px`;
+    document.body.append(s); setTimeout(() => s.remove(), 1100);
+  }
+}
+function draw() {
+  const m = state.last;
+  if (m && state.n === seen + 1 && pieces.has(m.f)) {
+    const el = pieces.get(m.f);
+    pieces.delete(m.f); pieces.set(m.t, el); place(el, m.t);
+    if (m.c !== null && pieces.has(m.c)) {
+      const dead = pieces.get(m.c); pieces.delete(m.c);
+      dead.classList.add("out"); el.classList.add("win");
+      setTimeout(() => { burst(el, ["✨", "⭐", "🎉"], 14); navigator.vibrate?.(120); }, 350);
+      setTimeout(() => { dead.remove(); el.classList.remove("win"); }, 1200);
+    }
+  } else if (state.n !== seen) { pieces.forEach(e => e.remove()); pieces.clear(); }
+  state.board.forEach((p, i) => {
+    let el = pieces.get(i);
+    if (!p) return;
+    if (!el) {
+      el = document.createElement("div");
+      el.innerHTML = [0, 1, 2, 3].map(z => `<i style="--z:${z + 1}"></i>`).join("");
+      pieces.set(i, el); $("board").append(el);
+    }
+    el.classList.add("pc", p > 0 ? "w" : "b");
+    el.classList.toggle("king", Math.abs(p) === 2);
+    place(el, i);
+  });
+  if (state.winner && state.n !== seen) burst($("status"), ["🏆", "🎉", "⭐"], 40);
+  seen = state.n;
+  mark();
+}
+function mark() {
+  const mine = online === 2 && state.turn === you && !state.winner;
+  if (state.chain !== null && mine) sel = state.chain;
+  const list = mine ? moves(state.board, you, state.chain) : [];
+  squares.forEach((s, i) => s.classList.toggle("hint", list.some(m => m.f === sel && m.t === i)));
+  pieces.forEach((el, i) => el.classList.toggle("sel", i === sel));
+  $("again").hidden = !state.winner || !you;
+  $("status").textContent =
+    state.winner ? (!you ? "انتهت الجولة" : state.winner === you ? "🏆 مبروك، ربحت!" : "خسرت هذه الجولة") :
+    online < 2 ? "في انتظار الخصم… أرسل الرابط لصديقك" :
+    !you ? "أنت تتفرج" :
+    (mine ? (list.some(m => m.c !== null) ? "دورك: الأكل إجباري" : "دورك") : "دور الخصم") + (you === 1 ? " (أنت بالأبيض)" : " (أنت بالأحمر)");
+}
+function tap(i) {
+  if (!state || state.turn !== you || online < 2) return;
+  if (Math.sign(state.board[i]) === you && state.chain === null) sel = i;
+  else if (sel !== null && moves(state.board, you, state.chain).some(m => m.f === sel && m.t === i)) {
+    ws.send(JSON.stringify({ type: "move", f: sel, t: i })); sel = null;
+  }
+  mark();
+}
+function join(room) {
+  history.replaceState(null, "", "?room=" + room);
+  $("menu").hidden = true; $("game").hidden = false;
+  const connect = () => {
+    ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/${room}?token=${token}`);
+    ws.onmessage = e => {
+      const d = JSON.parse(e.data);
+      if (d.you !== you) { you = d.you; squares.forEach(place); seen = -1; }
+      state = d.state; online = d.online; draw();
+    };
+    ws.onclose = () => { $("status").textContent = "انقطع الاتصال، نعيد المحاولة…"; setTimeout(connect, 1500); };
+  };
+  connect();
+}
+$("random").onclick = async () => join((await (await fetch("/match")).json()).room);
+$("friend").onclick = () => join(Math.random().toString(36).slice(2, 10));
+$("share").onclick = async () => {
+  try { await navigator.clipboard.writeText(location.href); $("share").textContent = "تم نسخ الرابط"; }
+  catch { $("share").textContent = location.href; }
+};
+$("home").onclick = () => location.href = "/";
+const room = new URLSearchParams(location.search).get("room");
+if (room) join(room);
+</script>
+</body>
+</html>
