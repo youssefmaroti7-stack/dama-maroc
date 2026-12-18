@@ -35,16 +35,20 @@ button{font:inherit;background:#e8b64c;color:#082b33;border:0;border-radius:30px
 <body>
 <h1>ضاما المغرب</h1>
 <div id="menu"><p>العب مباشرة ضد لاعب آخر</p>
-<button id="random">ابحث عن خصم</button><button id="friend">العب مع صديق</button></div>
+<button id="random">ابحث عن خصم</button><button id="friend">العب مع صديق</button>
+<p style="margin-top:14px">أو العب ضد الآلة</p>
+<button class="ai" data-level="easy">سهل</button><button class="ai" data-level="medium">متوسط</button><button class="ai" data-level="hard">صعب</button></div>
 <div id="game" hidden>
   <div id="status">جارٍ الاتصال…</div>
   <div id="scene"><div id="board"></div></div>
   <button id="share">انسخ رابط الدعوة</button><button id="again" hidden>جولة جديدة</button><button id="home">خروج</button>
 </div>
 <script type="module">
-import { moves } from "./rules.js";
+import { moves, apply, fresh } from "./rules.js";
+import { pickMove } from "./ai.js";
 const $ = id => document.getElementById(id);
 let ws, state, you = 0, online = 0, sel = null, seen = -1;
+let vs = false, level = "medium"; // وضع اللعب ضد الآلة
 const pieces = new Map(); // مربع -> عنصر
 let token = sessionStorage.token || (sessionStorage.token = Math.random().toString(36).slice(2));
 
@@ -111,12 +115,29 @@ function mark() {
     state.winner ? (!you ? "انتهت الجولة" : state.winner === you ? "🏆 مبروك، ربحت!" : "خسرت هذه الجولة") :
     online < 2 ? "في انتظار الخصم… أرسل الرابط لصديقك" :
     !you ? "أنت تتفرج" :
-    (mine ? (list.some(m => m.c !== null) ? "دورك: الأكل إجباري" : "دورك") : "دور الخصم") + (you === 1 ? " (أنت بالأبيض)" : " (أنت بالأحمر)");
+    (mine ? (list.some(m => m.c !== null) ? "دورك: الأكل إجباري" : "دورك") : vs ? "الآلة تفكّر…" : "دور الخصم") + (you === 1 ? " (أنت بالأبيض)" : " (أنت بالأحمر)");
 }
+function aiTurn() {
+  if (!vs || state.winner || state.turn !== -you) return;
+  setTimeout(() => {
+    const m = pickMove(state, level);
+    if (!m) return;
+    apply(state, m.f, m.t); draw(); aiTurn();
+  }, 700);
+}
+function playAI(lv) {
+  vs = true; level = lv; you = 1; online = 2; sel = null; seen = -1;
+  state = fresh();
+  $("menu").hidden = true; $("game").hidden = false;
+  $("share").hidden = true; $("again").onclick = () => { sel = null; state = fresh(); draw(); };
+  squares.forEach(place); draw();
+}
+document.querySelectorAll(".ai").forEach(b => b.onclick = () => playAI(b.dataset.level));
 function tap(i) {
   if (!state || state.turn !== you || online < 2) return;
   if (Math.sign(state.board[i]) === you && state.chain === null) sel = i;
   else if (sel !== null && moves(state.board, you, state.chain).some(m => m.f === sel && m.t === i)) {
+    if (vs) { apply(state, sel, i); sel = null; draw(); aiTurn(); return; }
     ws.send(JSON.stringify({ type: "move", f: sel, t: i })); sel = null;
   }
   mark();
